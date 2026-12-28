@@ -5,7 +5,10 @@ use reqwest::blocking::Client as SyncClient;
 use reqwest::Client as AsyncClient;
 
 macro_rules! configure_http_client {
-    ($builder:expr, $Client: ty) => {{
+    ($builder:expr, $Client: ty) => {
+        configure_http_client!($builder, $Client, <$Client>::new())
+    };
+    ($builder:expr, $Client: ty, $fallback:expr) => {{
         // https://github.com/rustdesk/rustdesk/issues/11569
         // https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html#method.no_proxy
         let mut builder = $builder.no_proxy();
@@ -22,46 +25,52 @@ macro_rules! configure_http_client {
 
                     match proxy_setup {
                         Ok(p) => {
+                            // Scope authentication to the proxy transport. A default
+                            // request header would also reach the destination API.
+                            let p = if proxy.intercept.maybe_auth().is_some() {
+                                p.basic_auth(&conf.username, &conf.password)
+                            } else {
+                                p
+                            };
                             builder = builder.proxy(p);
-                            if let Some(auth) = proxy.intercept.maybe_auth() {
-                                let basic_auth =
-                                    format!("Basic {}", auth.get_basic_authorization());
-                                if let Ok(auth) = basic_auth.parse() {
-                                    builder = builder.default_headers(
-                                        vec![(
-                                            reqwest::header::PROXY_AUTHORIZATION,
-                                            auth,
-                                        )]
-                                        .into_iter()
-                                        .collect(),
-                                    );
+                            match builder.build() {
+                                Ok(client) => client,
+                                Err(e) => {
+                                    info!("Failed to create a proxied client: {}", e);
+                                    $fallback
                                 }
                             }
-                            builder.build().unwrap_or_else(|e| {
-                                info!("Failed to create a proxied client: {}", e);
-                                <$Client>::new()
-                            })
                         }
                         Err(e) => {
                             info!("Failed to set up proxy: {}", e);
-                            <$Client>::new()
+                            $fallback
                         }
                     }
                 }
                 Err(e) => {
                     info!("Failed to configure proxy: {}", e);
-                    <$Client>::new()
+                    $fallback
                 }
             }
         } else {
-            builder.build().unwrap_or_else(|e| {
-                info!("Failed to create a client: {}", e);
-                <$Client>::new()
-            })
+            match builder.build() {
+                Ok(client) => client,
+                Err(e) => {
+                    info!("Failed to create a client: {}", e);
+                    $fallback
+                }
+            }
         };
 
         client
     }};
+}
+
+#[cfg(feature = "agent")]
+pub(crate) fn account_client() -> Option<SyncClient> {
+    // A redirect must not forward a private login body or address book.
+    let builder = SyncClient::builder().redirect(reqwest::redirect::Policy::none());
+    Some(configure_http_client!(builder, SyncClient, return None))
 }
 
 pub fn create_http_client() -> SyncClient {

@@ -124,7 +124,11 @@ async fn connect_and_login(
     let mut buffer = Vec::new();
     let mut received = false;
 
-    let _keep_it = hc_connection(feedback, rendezvous_server, token).await;
+    #[cfg(feature = "agent")]
+    let override_server = interface.get_lch().read().unwrap().other_server.as_ref().map(|v| v.1.clone());
+    let _keep_it = hc_connection(feedback, rendezvous_server, token,
+        #[cfg(feature = "agent")] override_server,
+    ).await;
 
     loop {
         tokio::select! {

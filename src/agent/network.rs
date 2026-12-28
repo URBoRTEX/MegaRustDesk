@@ -1,6 +1,18 @@
 //! Portable public-server transport selection; no system networking changes.
 use hbb_common::{config::Config, socket_client, ResultType, Stream};
 
+/// secure_tcp can finish without a negotiated key on legacy endpoints.
+/// A configured transport alone does not prove that the socket is safe.
+pub fn require_token_transport(stream: &Stream, token: &str) -> ResultType<()> {
+    if !token.is_empty()
+        && !stream.is_secured()
+        && !matches!(stream, Stream::WebSocket(ws) if ws.is_tls())
+    {
+        hbb_common::bail!("Cannot send account credentials over an unsecured connection");
+    }
+    Ok(())
+}
+
 pub fn public_endpoint(target: &str, proxy: bool) -> Option<String> {
     if proxy { return None; }
     let (host, port) = socket_client::split_host_port(target)?;

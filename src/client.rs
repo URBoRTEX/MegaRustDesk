@@ -376,7 +376,7 @@ impl Client {
     async fn _start_inner(
         peer: String,
         key: String,
-        token: String,
+        _token: String,
         conn_type: ConnType,
         interface: impl Interface,
         mut udp: (Option<Arc<UdpSocket>>, Option<Arc<Mutex<u16>>>),
@@ -416,6 +416,13 @@ impl Client {
         }
         log::info!("rendezvous server: {}", rendezvous_server);
         let mut socket = socket?;
+        #[cfg(not(feature = "agent"))]
+        let token = _token;
+        #[cfg(feature = "agent")]
+        let token = crate::agent::public_login::coordinator_token(
+            &rendezvous_server, &key,
+            interface.get_lch().read().unwrap().other_server.as_ref().map(|v| v.1.as_str()),
+        );
         let my_addr = socket.local_addr();
         let mut signed_id_pk = Vec::new();
         let mut relay_server = "".to_owned();
@@ -450,6 +457,8 @@ impl Client {
                 hbb_common::sleep(0.001).await;
             }
         }
+        #[cfg(feature = "agent")]
+        crate::agent::network::require_token_transport(&socket, &token)?;
         // Stop UDP NAT test task if still running
         stop_udp_tx.map(|tx| tx.send(()));
         let mut msg_out = RendezvousMessage::new();
@@ -493,6 +502,10 @@ impl Client {
                     Some(rendezvous_message::Union::PunchHoleResponse(ph)) => {
                         if ph.socket_addr.is_empty() {
                             if !ph.other_failure.is_empty() {
+                                #[cfg(feature = "agent")]
+                                if crate::agent::public_login::login_required(&ph.other_failure, &rendezvous_server, &key) {
+                                    bail!(crate::agent::public_login::LOGIN_HINT);
+                                }
                                 bail!(ph.other_failure);
                             }
                             match ph.failure.enum_value() {
@@ -885,6 +898,8 @@ impl Client {
                 secure_tcp(&mut socket, key).await?;
             }
 
+            #[cfg(feature = "agent")]
+            crate::agent::network::require_token_transport(&socket, token)?;
             ipv4 = socket.local_addr().is_ipv4();
             let mut msg_out = RendezvousMessage::new();
             uuid = Uuid::new_v4().to_string();
@@ -3929,21 +3944,39 @@ pub fn check_if_retry(msgtype: &str, title: &str, text: &str, retry_for_relay: b
                 && !text.to_lowercase().contains("resolve")
                 && !text.to_lowercase().contains("mismatch")
                 && !text.to_lowercase().contains("manually")
-                && !text.to_lowercase().contains("not allowed")))
+                && !text.to_lowercase().contains("not allowed")
+                && !is_agent_login_hint(text)))
+}
+
+fn is_agent_login_hint(_text: &str) -> bool {
+    #[cfg(feature = "agent")]
+    { _text == crate::agent::public_login::LOGIN_HINT }
+    #[cfg(not(feature = "agent"))]
+    { false }
 }
 
 pub async fn hc_connection(
     feedback: i32,
     rendezvous_server: String,
-    token: &str,
+    _token: &str,
+    #[cfg(feature = "agent")] override_server: Option<String>,
 ) -> Option<tokio::sync::mpsc::UnboundedSender<()>> {
-    if feedback == 0 || rendezvous_server.is_empty() || token.is_empty() {
+    if feedback == 0 || rendezvous_server.is_empty() {
+        return None;
+    }
+    let key = crate::get_key(true).await;
+    #[cfg(feature = "agent")]
+    let token = crate::agent::public_login::coordinator_token(
+        &rendezvous_server, &key, override_server.as_deref(),
+    );
+    #[cfg(not(feature = "agent"))]
+    let token = _token.to_owned();
+    if token.is_empty() {
         return None;
     }
     let (tx, rx) = unbounded_channel::<()>();
-    let token = token.to_owned();
     tokio::spawn(async move {
-        allow_err!(hc_connection_(rendezvous_server, rx, token).await);
+        allow_err!(hc_connection_(rendezvous_server, rx, token, key).await);
     });
     Some(tx)
 }
@@ -3952,6 +3985,7 @@ async fn hc_connection_(
     rendezvous_server: String,
     mut rx: UnboundedReceiver<()>,
     token: String,
+    key: String,
 ) -> ResultType<()> {
     let mut timer = crate::rustdesk_interval(interval(crate::TIMER_OUT));
     let mut last_recv_msg = Instant::now();
@@ -3959,8 +3993,9 @@ async fn hc_connection_(
 
     let host = check_port(&rendezvous_server, RENDEZVOUS_PORT);
     let mut conn = connect_tcp(host.clone(), CONNECT_TIMEOUT).await?;
-    let key = crate::get_key(true).await;
     crate::secure_tcp(&mut conn, &key).await?;
+    #[cfg(feature = "agent")]
+    crate::agent::network::require_token_transport(&conn, &token)?;
     let mut msg_out = RendezvousMessage::new();
     msg_out.set_hc(HealthCheck {
         token,

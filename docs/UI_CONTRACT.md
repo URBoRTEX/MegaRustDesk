@@ -1,5 +1,27 @@
 # Agent UI contract
 
+## RustDesk public sign-in, 0.3.10
+
+Baseline at 36628a2 is the Sciter connection card with ID, file transfer and
+Connect, the existing password dialog, ID menu and portable updater. The viewer
+starts in Manual. No browser sign-in is available in this build. The six baseline
+viewer browser fixtures pass at 850×500, 900×600 and 1280×800 in both themes.
+
+Acceptance for the new block inside the connection card requires explicit
+Google, GitHub or Microsoft selection on the official server, browser waiting,
+cancel, retry on timeout or error, sign-out, keyboard activation and unchanged
+ID input. Reuse the existing button and outline styles. Private servers keep
+the account form. Do not start a connection or grant input after login.
+Keep secrets out of the DOM, logs, screenshots and release assets. Exercise
+the six sizes/themes with synthetic browser and Sciter fixtures. Track physical
+peer access, owner consent and real browser sign-in separately.
+
+Private-account regression checks for 0.3.10 use this same layout and controls.
+The existing private account form must keep its own requests separate from
+ID changes. A delayed response must not restore a signed-out account, reset a
+new account, display a previous server's contacts or upload them to another
+server. A credential without a known server requires a new private login.
+
 Baseline: RustDesk 1.4.3 Sciter, `remote.html`, `remote.tis`, `common.css`.
 Повторно используются `.button`, `.outline`, `color(bg/text/border/button/light-text)`.
 Существующие подключение, разрешения и пароль остаются в штатном интерфейсе.

@@ -425,10 +425,44 @@ class PasswordComponent: Reactor.Component {
     }
 }
 
+// Sciter keeps a single timer per callback. Poll all outstanding account
+// requests in one pass so a later request cannot replace an earlier timer.
+var accountReplies = [];
+var pollingAccounts = false;
+
+function pollAccountReplies() {
+    var batch = accountReplies;
+    accountReplies = [];
+    for (var entry in batch) {
+        var result = handler.agent_poll_account(entry.id);
+        if (result == " ") {
+            accountReplies.push(entry);
+            continue;
+        }
+        try {
+            var data = JSON.parse(result || "{}");
+            entry.success(data);
+        } catch(e) {
+            entry.failure("Account request failed", 0);
+        }
+    }
+    pollingAccounts = accountReplies.length > 0;
+    if (pollingAccounts) self.timer(100ms, pollAccountReplies);
+}
+
 // type: #post, #get, #delete, #put
 function httpRequest(url, type, params, _onSuccess, _onError, headers="") {
     if (type != #post) {
         stderr.println("only post ok");
+    }
+    if (handler.is_agent_portable()) {
+        var request = handler.agent_post_account(url, JSON.stringify(params), headers);
+        accountReplies.push({id:request, success:_onSuccess, failure:_onError});
+        if (!pollingAccounts) {
+            pollingAccounts = true;
+            self.timer(100ms, pollAccountReplies);
+        }
+        return;
     }
     handler.post_request(url, JSON.stringify(params), headers);
     function check_status() {

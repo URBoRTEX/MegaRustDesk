@@ -181,6 +181,21 @@ span.clear-input:hover {
     width: 320px;
 }
 
+#public-login {
+    padding-top: 0.8em;
+    border-top: color(border) solid 1px;
+    border-spacing: 0.6em;
+}
+
+#public-providers {
+    flow: horizontal;
+    border-spacing: 0.5em;
+}
+
+#public-providers > button {
+    width: *;
+}
+
 .right-buttons {
     text-align: right;
 }

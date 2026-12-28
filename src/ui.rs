@@ -193,10 +193,25 @@ pub fn start(args: &mut [String]) {
     frame.run_app();
 }
 
+#[cfg(feature = "agent")]
+thread_local! {
+    static ACCOUNT_REQUESTS: std::cell::RefCell<crate::agent::account_requests::Requests> =
+        std::cell::RefCell::new(Default::default());
+}
+
 struct UI {}
 
 impl UI {
     fn is_agent_portable(&self) -> bool { cfg!(feature = "agent") }
+    fn agent_login_status(&self) -> String {
+        #[cfg(feature = "agent")] { return crate::agent::public_login::status().into(); }
+        #[cfg(not(feature = "agent"))] { "private".into() }
+    }
+    fn agent_login_start(&self, _provider: String) {
+        #[cfg(feature = "agent")] crate::agent::public_login::start(&_provider);
+    }
+    fn agent_login_cancel(&self) { #[cfg(feature = "agent")] crate::agent::public_login::cancel(); }
+    fn agent_login_logout(&self) { #[cfg(feature = "agent")] crate::agent::public_login::logout(); }
     fn agent_update_status(&self) -> String {
         #[cfg(feature = "agent")] { return crate::agent::updater::status(); }
         #[cfg(not(feature = "agent"))] { "{}".into() }
@@ -265,10 +280,14 @@ impl UI {
     }
 
     fn get_local_option(&self, key: String) -> String {
+        #[cfg(feature = "agent")]
+        if key == "access_token" { return crate::agent::public_login::private_token(); }
         get_local_option(key)
     }
 
     fn set_local_option(&self, key: String, value: String) {
+        #[cfg(feature = "agent")]
+        if key == "access_token" { return crate::agent::public_login::set_private_token(value); }
         set_local_option(key, value);
     }
 
@@ -586,6 +605,40 @@ impl UI {
         http_request(url, method, body, header)
     }
 
+    fn agent_post_account(&self, _url: String, _body: String, _header: String) -> String {
+        #[cfg(feature = "agent")]
+        {
+            if !crate::agent::public_login::private_request_allowed(&_url, &_header) {
+                return String::new();
+            }
+            return ACCOUNT_REQUESTS.with(|slots| slots.borrow_mut().start(move || {
+                use std::io::Read;
+                const MAX: u64 = 16 * 1024 * 1024;
+                let mut req = crate::hbbs_http::account_client()?.post(&_url)
+                    .timeout(std::time::Duration::from_secs(12))
+                    .header("Content-Type", "application/json");
+                if let Some(value) = _header.strip_prefix("Authorization: ") {
+                    req = req.header("Authorization", value);
+                }
+                let response = req.body(_body).send().ok()?;
+                let status = response.status().as_u16();
+                let mut text = String::new();
+                response.take(MAX + 1).read_to_string(&mut text).ok()?;
+                if text.len() > MAX as usize { return None; }
+                crate::agent::public_login::private_reply(status, &_url, text)
+            }));
+        }
+        #[cfg(not(feature = "agent"))]
+        String::new()
+    }
+
+    fn agent_poll_account(&self, _request: String) -> String {
+        #[cfg(feature = "agent")]
+        { return ACCOUNT_REQUESTS.with(|slots| slots.borrow_mut().poll(&_request)); }
+        #[cfg(not(feature = "agent"))]
+        String::new()
+    }
+
     fn post_request(&self, url: String, body: String, header: String) {
         post_request(url, body, header)
     }
@@ -679,6 +732,10 @@ impl sciter::EventHandler for UI {
         fn t(String);
         fn get_api_server();
         fn is_xfce();
+        fn agent_login_status();
+        fn agent_login_start(String);
+        fn agent_login_cancel();
+        fn agent_login_logout();
         fn agent_update_status();
         fn agent_update_check();
         fn agent_update_download();
@@ -750,6 +807,8 @@ impl sciter::EventHandler for UI {
         fn open_url(String);
         fn change_id(String);
         fn get_async_job_status();
+        fn agent_post_account(String, String, String);
+        fn agent_poll_account(String);
         fn post_request(String, String, String);
         fn is_ok_change_id();
         fn create_shortcut(String);

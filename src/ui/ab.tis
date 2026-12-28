@@ -1,5 +1,7 @@
 var selectTags = [];
 var ab = { tags: [], peers: [] };
+var abOwner = "";
+var abRequest = 0;
 var abLoading;
 var abError;
 var current_menu_peer_id = '';
@@ -15,6 +17,9 @@ class AddressBook: Reactor.Component
     }();
     
     function render() {
+        if (handler.is_agent_portable() && agent_login_state != "private") {
+            return <div style="margin: *; text-align: center;">Адресная книга доступна на частном сервере. Для этого компьютера используйте «Избранное».</div>;
+        }
         if (!handler.get_local_option("access_token")) {
             return <div style="margin: *"><div #login-link .link style="margin: *; width: 100px; text-align: center; font-size: 1.2em;">{translate("Login")}</div></div>;
         }
@@ -24,6 +29,9 @@ class AddressBook: Reactor.Component
             return <div style="margin: *; text-align: center;">{abError}
                 <div #retry .link style="margin-left: 1em;">{translate("Retry")}</div>
             </div>;
+        }
+        if (handler.is_agent_portable() && abOwner != privateOwner()) {
+            return <div style="margin: *"><div #retry .link>{translate("Retry")}</div></div>;
         }
         var peers = this.getPeers();
         var me = this;
@@ -638,46 +646,67 @@ view.on("size", function() { if (app && app.multipleSessions) app.multipleSessio
 function handleAbError(err) {
     abLoading = false;
     err = translate(err);
-    stderr.println(err);
     abError = err;
     app.update();
 }
 
 function getAb() {
+    var owner = privateOwner();
+    if (!owner) return;
+    abRequest++;
+    var request = abRequest;
+    abOwner = "";
     abLoading = true;
     abError = "";
     app.update();
     httpRequest(handler.get_api_server() + "/api/ab/get", #post, {}, function(data) {
-        if (data) {
-            if (data.error) {
-                handleAbError(data.error);
-                return;
-            }
-            var tm = data.updated_at;
-            ab = JSON.parse(data.data);
-            if (!ab.tags) ab.tags = [];
-            if (!ab.peers) ab.peers = [];
+        if (request != abRequest || owner != privateOwner()) return;
+        if (!data || data.error || typeof data.data != "string" || !data.data) {
+            handleAbError((data && data.error) || "Invalid address book");
+            return;
         }
+        var next;
+        try {
+            next = JSON.parse(data.data);
+        } catch(e) {
+            handleAbError("Invalid address book");
+            return;
+        }
+        if (!next) {
+            handleAbError("Invalid address book");
+            return;
+        }
+        ab = next;
+        if (!ab.tags) ab.tags = [];
+        if (!ab.peers) ab.peers = [];
+        abOwner = owner;
         abLoading = false;
         app.update();
     }, function(err, status) {
+        if (request != abRequest || owner != privateOwner()) return;
         handleAbError(err);
     }, getHttpHeaders());
 }
 
 function updateAb() {
+    if (!abOwner || abOwner != privateOwner()) return;
     httpRequest(handler.get_api_server() + "/api/ab", #post, { data: JSON.stringify(ab) }, function(data) {
     }, function(err, status) {
     }, getHttpHeaders());
 }
 
 function resetAb() {
+    abRequest++;
+    abOwner = "";
+    abLoading = false;
+    abError = "";
+    selectTags = [];
     ab = { tags: [], peers: [] };
     app.update();
 }
 
 function updateAbPeer() {
-    if (ab.peers.length == 0) return;
+    if (!abOwner || abOwner != privateOwner() || ab.peers.length == 0) return;
     // to-do: inefficient
     var sessions = handler.get_recent_sessions();
     if (sessions.length == 0) return;

@@ -248,7 +248,11 @@ impl<T: InvokeUiSession> Remote<T> {
                     crate::rustdesk_interval(time::interval(Duration::new(1, 0)));
                 let mut fps_instant = Instant::now();
 
-                let _keep_it = client::hc_connection(feedback, rendezvous_server, token).await;
+                #[cfg(feature = "agent")]
+                let override_server = self.handler.get_lch().read().unwrap().other_server.as_ref().map(|v| v.1.clone());
+                let _keep_it = client::hc_connection(feedback, rendezvous_server, token,
+                    #[cfg(feature = "agent")] override_server,
+                ).await;
 
                 loop {
                     tokio::select! {

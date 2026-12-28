@@ -24,6 +24,7 @@ fn main(){
     let mut b=network::connect_tcp("ovh-fr2.rustdesk.com:21117",7000).await.unwrap();
     assert!(matches!(a,hbb_common::Stream::WebSocket(_)));
     assert!(matches!(&a,hbb_common::Stream::WebSocket(ws) if ws.is_tls()));
+    network::require_token_transport(&a, "synthetic").unwrap();
     let mut m=RendezvousMessage::new();
     m.set_request_relay(RequestRelay{uuid:uuid.clone(),licence_key:config::RS_PUB_KEY.to_owned(),..Default::default()});
     a.send(&m).await.unwrap();
@@ -53,6 +54,8 @@ fn main(){
    }
    let mut coordinator=network::connect_registration("rs-ny.rustdesk.com:21116",config::CONNECT_TIMEOUT).await.unwrap();
    assert!(matches!(coordinator,hbb_common::Stream::Tcp(_)),"persistent registration must use the signed TCP protocol");
+   assert!(network::require_token_transport(&coordinator, "synthetic").is_err());
+   network::require_token_transport(&coordinator, "").unwrap();
    let raw=coordinator.next_timeout(config::CONNECT_TIMEOUT).await.unwrap().unwrap();
    let exchange=RendezvousMessage::parse_from_bytes(&raw).unwrap();
    assert_eq!(exchange.key_exchange().keys.len(),1);
@@ -63,6 +66,7 @@ fn main(){
    let sealed=box_::seal(&control_key.0,&box_::Nonce([0;24]),&server_pk,&our_sk);
    let mut request=RendezvousMessage::new();request.set_key_exchange(KeyExchange{keys:vec![our_pk.0.to_vec().into(),sealed.into()],..Default::default()});
    coordinator.send(&request).await.unwrap();coordinator.set_key(control_key);
+   network::require_token_transport(&coordinator, "synthetic").unwrap();
    request.set_test_nat_request(TestNatRequest::new());coordinator.send(&request).await.unwrap();
    let raw=coordinator.next_timeout(config::CONNECT_TIMEOUT).await.unwrap().unwrap();
    let reply=RendezvousMessage::parse_from_bytes(&raw).unwrap();assert!(matches!(reply.union,Some(rendezvous_message::Union::TestNatResponse(_))));
@@ -72,6 +76,10 @@ fn main(){
    let tcp=hbb_common::tokio::net::TcpStream::connect(address).await.unwrap();let accepted=peer.await.unwrap();
    let plain=hbb_common::websocket::WsFramedStream::from_tcp_stream(tcp,address).await.unwrap();
    assert!(!plain.is_tls(),"plain WebSocket must not be considered TLS-secured");drop(accepted);
+   let raw_ws=hbb_common::Stream::WebSocket(plain);
+   assert!(network::require_token_transport(&raw_ws, "synthetic").is_err());
+   network::require_token_transport(&raw_ws, "").unwrap();
+   println!("PASS: credentials require a protected connection, anonymous legacy traffic still works");
    println!("PASS: native TLS WSS relay, verified SignedId113 + boxed peer key exchange + 163968 encrypted bidirectional bytes x3; pinned coordinator signature and encrypted TCP query; plain WS stays non-TLS");
   });
  }

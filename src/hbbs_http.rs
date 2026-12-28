@@ -5,6 +5,8 @@ use serde_json::{Map, Value};
 #[cfg(feature = "flutter")]
 pub mod account;
 mod http_client;
+#[cfg(feature = "agent")]
+pub(crate) use http_client::account_client;
 pub mod record_upload;
 pub mod sync;
 pub mod downloader;

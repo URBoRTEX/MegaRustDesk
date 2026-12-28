@@ -1,5 +1,8 @@
 //! Private per-session remote tools. This module never captures or injects into the local desktop.
 pub mod gate;
+mod login_store;
+pub(crate) mod account_requests;
+pub mod public_login;
 pub mod network;
 mod mcp;
 mod portable;

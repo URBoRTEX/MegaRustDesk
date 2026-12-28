@@ -13,6 +13,9 @@ var using_public_server = handler.using_public_server();
 var software_update_url = "";
 var key_confirmed = tmp[1];
 var system_error = "";
+var private_generation = 0;
+var agent_login_component;
+var agent_login_state = handler.is_agent_portable() ? handler.agent_login_status() : "private";
 var agent_update_component;
 var agent_update_json = handler.is_agent_portable() ? handler.agent_update_status() : "{}";
 
@@ -310,7 +313,8 @@ class MyIdMenu: Reactor.Component {
     }
 
     function renderPop() {
-        var username = handler.get_local_option("access_token") ? getUserName() : '';
+        var username = agent_login_state == "private" ? (handler.get_local_option("access_token") ? getUserName() : '') :
+            (agent_login_state == "signed_in" || agent_login_state == "logout_failed" ? "RustDesk" : "");
         return <popup>
             <menu.context #config-options>
                 <li #enable-keyboard><span>{svg_checkmark}</span>{translate('Enable keyboard/mouse')}</li>
@@ -465,6 +469,10 @@ class MyIdMenu: Reactor.Component {
                         return  translate("API Server") + ": " + translate("invalid_http");
                     }
                 }
+                if (handler.is_agent_portable() && (id != old_id || api != old_api || key != old_key)) {
+                    handler.agent_login_cancel();
+                    reset_token();
+                }
                 configOptions["custom-rendezvous-server"] = id;
                 configOptions["relay-server"] = relay;
                 configOptions["api-server"] = api;
@@ -560,6 +568,44 @@ function editDirectAccessPort() {
       });
 }
 
+class AgentPublicLogin: Reactor.Component {
+    function this() { agent_login_component = this; }
+    function render() {
+        var state = agent_login_state;
+        if (state == "private") return <div #public-login style="display:none" />;
+        var pending = state == "opening" || state == "waiting";
+        var message = "Войти в RustDesk через браузер";
+        if (state == "opening") message = "Открываем браузер…";
+        if (state == "waiting") message = "Завершите вход в браузере";
+        if (state == "signed_in") message = "Вход в RustDesk выполнен";
+        if (state == "timeout") message = "Время вышло. Войдите ещё раз";
+        if (state == "browser") message = "Проверьте браузер по умолчанию и повторите вход";
+        if (state == "failed") message = "Не удалось войти. Проверьте сеть и повторите вход";
+        if (state == "storage") message = "Не удалось открыть сохранённый вход. Войдите заново";
+        if (state == "verification") message = "RustDesk запросил дополнительную проверку. Выберите другой способ входа";
+        if (state == "expired") message = "Сессия истекла. Войдите снова";
+        if (state == "logout_failed") message = "Не удалось удалить данные входа. Повторите выход";
+        if (state == "signing_out") message = "Выходим из RustDesk…";
+        if (state == "local_only") message = "Вы вышли на этом ПК. Сервер не подтвердил выход";
+        return <div #public-login>
+            <div #public-status>{message}</div>
+            {pending ? <button .button .outline #public-cancel>Отменить вход</button> :
+             state == "signing_out" ? "" :
+             state == "signed_in" || state == "logout_failed" ? <button .button .outline #public-logout>Выйти</button> :
+             <div #public-providers>
+                <button .button .outline #public-google>Google</button>
+                <button .button .outline #public-github>GitHub</button>
+                <button .button .outline #public-microsoft>Microsoft</button>
+             </div>}
+        </div>;
+    }
+    event click $(button#public-google) { handler.agent_login_start("google"); }
+    event click $(button#public-github) { handler.agent_login_start("github"); }
+    event click $(button#public-microsoft) { handler.agent_login_start("microsoft"); }
+    event click $(button#public-cancel) { handler.agent_login_cancel(); }
+    event click $(button#public-logout) { handler.agent_login_logout(); }
+}
+
 class AgentUpdates: Reactor.Component {
     function this() { agent_update_component = this; }
     function render() {
@@ -620,6 +666,7 @@ class App: Reactor.Component
                                 <button .button .outline #file-transfer>{translate('Transfer file')}</button>
                                 <button .button #connect>{translate('Connect')}</button>
                             </div>
+                            {handler.is_agent_portable() ? <AgentPublicLogin /> : ""}
                         </div>
                         <MultipleSessions @{this.multipleSessions} />
                     </div>
@@ -1216,6 +1263,13 @@ function checkConnectStatus() {
             app.update();
         }
         if (handler.is_agent_portable()) {
+            tmp = handler.agent_login_status();
+            if (tmp != agent_login_state) {
+                agent_login_state = tmp;
+                if (agent_login_component) agent_login_component.update();
+                if (abComponent) abComponent.update();
+                myIdMenu.update();
+            }
             tmp = handler.agent_update_status();
             if (tmp != agent_update_json) {
                 agent_update_json = tmp;
@@ -1268,7 +1322,24 @@ function set_local_user_info(user) {
     handler.set_local_option("user_info", JSON.stringify(user_info));
 }
 
+function privateLoginTarget() {
+    return JSON.stringify([private_generation, handler.get_api_server(), handler.get_option("custom-rendezvous-server"), handler.get_option("key")]);
+}
+
+function privateOwner() {
+    if (handler.is_agent_portable() && handler.agent_login_status() != "private") return "";
+    var token = handler.get_local_option("access_token");
+    return token ? JSON.stringify([privateLoginTarget(), token]) : "";
+}
+
 function login() {
+    if (handler.is_agent_portable() && handler.agent_login_status() != "private") {
+        var target = $(#public-google) || $(#public-cancel) || $(#public-logout);
+        if (target) view.focus = target;
+        return;
+    }
+    private_generation++;
+    var targetServer = privateLoginTarget();
     var name0 = getUserName();
     var pass0 = '';
     msgbox("custom-login", translate('Login'), <div .form .set-password> 
@@ -1277,6 +1348,10 @@ function login() {
         </div>, "", function(res=null, show_progress) {
         if (!res) return;
         show_progress();
+        if ((handler.is_agent_portable() && handler.agent_login_status() != "private") || targetServer != privateLoginTarget()) {
+            show_progress(-1);
+            return " ";
+        }
         var name = (res.username || '').trim();
         if (!name) {
             show_progress(false, translate("Username missed"));
@@ -1290,6 +1365,11 @@ function login() {
         abLoading = true;
         var url = handler.get_api_server();
         httpRequest(url + "/api/login", #post, {username: name, password: pass, id: my_id, uuid: handler.get_uuid(), type: 'account', deviceInfo: getDeviceInfo()}, function(data) {
+            if ((handler.is_agent_portable() && handler.agent_login_status() != "private") || targetServer != privateLoginTarget()) {
+                abLoading = false;
+                show_progress(-1);
+                return;
+            }
             if (data.error) {
                 abLoading = false;
                 var err = translate(data.error);
@@ -1299,7 +1379,12 @@ function login() {
             if (data.type == 'email_check') {
                 abLoading = false;
                 show_progress(-1);
-                on_2fa_check(data);
+                on_2fa_check(data, targetServer);
+                return;
+            }
+            if (!data.access_token || !data.user) {
+                abLoading = false;
+                show_progress(false, translate("Login failed"));
                 return;
             }
             handler.set_local_option("access_token", data.access_token);
@@ -1317,7 +1402,7 @@ function login() {
       });
 }
 
-function on_2fa_check(last_msg) {
+function on_2fa_check(last_msg, targetServer) {
     const isEmailCheck = !last_msg.tfa_type || last_msg.tfa_type == 'email_check';
     const secret = last_msg.secret;
     const emailHint = last_msg.user.email;
@@ -1330,6 +1415,10 @@ function on_2fa_check(last_msg) {
         function(res=null, show_progress) {
             if (!res) return;
             show_progress();
+            if ((handler.is_agent_portable() && handler.agent_login_status() != "private") || targetServer != privateLoginTarget()) {
+                show_progress(-1);
+                return " ";
+            }
             var code = (res.verification_code || '').trim();
             if (!code || code.length < 6) {
                 show_progress(false, translate("Too short, at least 6 characters."));
@@ -1349,9 +1438,19 @@ function on_2fa_check(last_msg) {
             };
             httpRequest(url + "/api/login", #post, loginData, 
                 function(data) {
+                    if ((handler.is_agent_portable() && handler.agent_login_status() != "private") || targetServer != privateLoginTarget()) {
+                        abLoading = false;
+                        show_progress(-1);
+                        return;
+                    }
                     if (data.error) {
                         abLoading = false;
                         show_progress(false, data.error);
+                        return;
+                    }
+                    if (!data.access_token || !data.user) {
+                        abLoading = false;
+                        show_progress(false, translate("Login failed"));
                         return;
                     }
                     handler.set_local_option("access_token", data.access_token);
@@ -1373,6 +1472,7 @@ function on_2fa_check(last_msg) {
 }
 
 function reset_token() {
+    private_generation++;
     handler.set_local_option("access_token", "");
     handler.set_local_option("user_info", "");
     handler.set_local_option("selected-tags", "");
@@ -1384,6 +1484,10 @@ function reset_token() {
 }
 
 function logout() {
+    if (handler.is_agent_portable() && handler.agent_login_status() != "private") {
+        handler.agent_login_logout();
+        return;
+    }
     var url = handler.get_api_server();
     httpRequest(url + "/api/logout", #post, {id: my_id, uuid: handler.get_uuid()}, function(data) {
     }, function(err, status) {
@@ -1393,12 +1497,15 @@ function logout() {
 }
 
 function refreshCurrentUser() {
+    if (agent_login_state != "private") return;
+    var owner = privateOwner();
+    if (!owner) return;
     var token = handler.get_local_option("access_token");
-    if (!token) { return; }
     abLoading = true;
     abError = "";
     app.update();
     httpRequest(handler.get_api_server() + "/api/currentUser", #post, {id: my_id, uuid: handler.get_uuid()}, function(data) {
+        if (owner != privateOwner()) return;
         if (data.error) {
             if (data.error == 'Invalid token') {
               reset_token();
@@ -1414,6 +1521,7 @@ function refreshCurrentUser() {
         myIdMenu.update();
         getAb();
     }, function(err, status) {
+        if (owner != privateOwner()) return;
         if (status == 401 || status == 400) {
             reset_token();
         }
