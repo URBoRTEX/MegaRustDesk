@@ -1,5 +1,17 @@
 # Agent UI contract
 
+## Personal RDP, 0.3.11
+
+Baseline f7bb0de has the ID field, file transfer, Connect and browser sign-in.
+Only the portable Windows main window on the public-server setting may offer
+“Мой RDP”. Reuse the connection card and outline button when the current user
+has registered a personal desktop. The button ignores the ID field. For a
+normal connection from the field or a peer card, accept only an exact numeric
+match after removing spacing. A failed matching launch shows an error and
+stops that request. Keep sign-in, forced relay, private servers, file transfer,
+other IDs and manual control unchanged. Test both themes at 850×500, 900×600
+and 1280×800 in Chromium and native Sciter. Check the Windows adapter separately.
+
 ## RustDesk public sign-in, 0.3.10
 
 Baseline at 36628a2 is the Sciter connection card with ID, file transfer and

@@ -103,14 +103,14 @@ pub fn start(args: &mut [String]) {
     if args.is_empty() {
         std::thread::spawn(move || check_zombie());
         crate::common::check_software_update();
-        frame.event_handler(UI {});
+        frame.event_handler(UI { main_window: true });
         frame.sciter_handler(UIHostHandler {});
         page = "index.html";
         // Start pulse audio local server.
         #[cfg(target_os = "linux")]
         std::thread::spawn(crate::ipc::start_pa);
     } else if args[0] == "--install" {
-        frame.event_handler(UI {});
+        frame.event_handler(UI { main_window: false });
         frame.sciter_handler(UIHostHandler {});
         page = "install.html";
     } else if args[0] == "--cm" {
@@ -199,10 +199,27 @@ thread_local! {
         std::cell::RefCell::new(Default::default());
 }
 
-struct UI {}
+struct UI {
+    main_window: bool,
+}
 
 impl UI {
     fn is_agent_portable(&self) -> bool { cfg!(feature = "agent") }
+    fn agent_desktop_available(&self) -> bool {
+        #[cfg(all(feature = "agent", windows))]
+        if self.main_window && self.using_public_server() {
+            return crate::agent::paired_desktop::available();
+        }
+        false
+    }
+
+    fn agent_desktop_open(&self, _id: String) -> String {
+        #[cfg(all(feature = "agent", windows))]
+        if self.main_window && self.using_public_server() {
+            return crate::agent::paired_desktop::open(&_id).into();
+        }
+        "unmatched".into()
+    }
     fn agent_login_status(&self) -> String {
         #[cfg(feature = "agent")] { return crate::agent::public_login::status().into(); }
         #[cfg(not(feature = "agent"))] { "private".into() }
@@ -729,6 +746,8 @@ impl UI {
 impl sciter::EventHandler for UI {
     sciter::dispatch_script_call! {
         fn is_agent_portable();
+        fn agent_desktop_available();
+        fn agent_desktop_open(String);
         fn t(String);
         fn get_api_server();
         fn is_xfce();

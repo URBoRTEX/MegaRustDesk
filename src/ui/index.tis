@@ -14,6 +14,7 @@ var software_update_url = "";
 var key_confirmed = tmp[1];
 var system_error = "";
 var private_generation = 0;
+var agent_desktop_component;
 var agent_login_component;
 var agent_login_state = handler.is_agent_portable() ? handler.agent_login_status() : "private";
 var agent_update_component;
@@ -63,6 +64,24 @@ class ConnectStatus: Reactor.Component {
     }
 }
 
+function agentDesktopAvailability() {
+    if (!handler.is_agent_portable() || !handler.using_public_server()) return null;
+    try {
+        var available = handler.agent_desktop_available();
+        if (available === true || available === false) return available;
+    } catch (e) {}
+    return null;
+}
+
+function openAgentDesktop(id) {
+    var result = "blocked";
+    try { result = handler.agent_desktop_open(id); } catch (e) {}
+    if (result == "opened") return true;
+    if (result == "unmatched" && id) return false;
+    msgbox("custom-error", "Error", "Не удалось открыть личный RDP.");
+    return true;
+}
+
 function createNewConnect(id, type) {
     id = id.replace(/\s/g, "");
     app.remote_id.value = formatId(id);
@@ -74,6 +93,9 @@ function createNewConnect(id, type) {
         msgbox("custom-error", "Error", "You cannot connect to your own computer");
         return;
     }
+    // A hidden shortcut can still match an ID and return "blocked".
+    if (type == "connect" && !force_relay && reg.test(id) &&
+        agentDesktopAvailability() !== null && openAgentDesktop(id)) return;
     handler.set_remote_id(id);
     handler.new_remote(id, type, force_relay);
 }
@@ -626,6 +648,17 @@ class AgentUpdates: Reactor.Component {
     }
 }
 
+class AgentDesktop: Reactor.Component {
+    function this() { agent_desktop_component = this; }
+    function render() {
+        if (!agentDesktopAvailability()) return <div #agent-desktop style="display:none" />;
+        return <div #agent-desktop><button .button .outline #agent-desktop-open>Мой RDP</button></div>;
+    }
+    event click $(button#agent-desktop-open) {
+        if (agentDesktopAvailability() !== null) openAgentDesktop("");
+    }
+}
+
 class App: Reactor.Component
 {
     function this() {
@@ -666,6 +699,7 @@ class App: Reactor.Component
                                 <button .button .outline #file-transfer>{translate('Transfer file')}</button>
                                 <button .button #connect>{translate('Connect')}</button>
                             </div>
+                            <AgentDesktop />
                             {handler.is_agent_portable() ? <AgentPublicLogin /> : ""}
                         </div>
                         <MultipleSessions @{this.multipleSessions} />
@@ -1237,6 +1271,7 @@ function checkConnectStatus() {
         if (tmp != using_public_server) {
             using_public_server = tmp;
             app.connect_status.update();
+            if (agent_desktop_component) agent_desktop_component.update();
         }
         tmp = handler.get_connect_status();
         if (tmp[0] != connect_status) {

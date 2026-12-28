@@ -202,6 +202,10 @@ const STUB: &str = r#"
     var fixturePortable = true;
     var fixtureState = "idle";
     var fixtureRemote = "";
+    var fixtureDesktopAvailable = false;
+    var fixtureDesktopRegistered = false;
+    var fixtureDesktopStatus = "opened";
+    var fixtureDesktopCalls = [];
     var fixtureSize = [10,10,FIXTURE_WIDTH,FIXTURE_HEIGHT];
     var fixtureHandler = {
         get_size: function(){return fixtureSize;}, closing: function(){},
@@ -225,7 +229,8 @@ const STUB: &str = r#"
         using_public_server: function(){return fixturePublic;},
         is_agent_portable: function(){return fixturePortable;},
         get_id: function(){return "101202303";}, get_remote_id: function(){return fixtureRemote;},
-        set_remote_id: function(id){fixtureRemote=id;}, handle_relay_id: function(id){return id;},
+        set_remote_id: function(id){fixtureRemote=id;},
+        handle_relay_id: function(id){return id.length >= 2 && id.substr(id.length-2) == "/r" ? id.substr(0,id.length-2) : id;},
         new_remote: function(id,type,relay){fixtureCalls.push(type+":"+id+":"+relay);},
         is_can_screen_recording: function(){return true;}, is_process_trusted: function(){return true;},
         is_installed: function(){return false;}, is_login_wayland: function(){return false;},
@@ -245,6 +250,13 @@ const STUB: &str = r#"
         agent_login_start: function(provider){fixtureCalls.push("start:"+provider);fixtureState="opening";return "opening";},
         agent_login_cancel: function(){fixtureCalls.push("cancel");fixtureState="idle";return "idle";},
         agent_login_logout: function(){fixtureCalls.push("logout");fixtureState="idle";return "idle";},
+        agent_desktop_available: function(){return fixtureDesktopAvailable;},
+        agent_desktop_open: function(id){
+            fixtureDesktopCalls.push(id);
+            if (!fixtureDesktopRegistered || (id && id != "780654321")) return "unmatched";
+            if (fixtureDesktopStatus == "throw") throw "Fixture desktop failure";
+            return fixtureDesktopStatus;
+        },
         open_url: function(){throw "Unexpected browser launch";},
         get_api_server: function(){
             if(fixturePublic) throw "Public login tried to use the private API";
@@ -301,6 +313,69 @@ fn test_neighbors(ui: &Ui) {
     ui.inside("#file-transfer", ".card-connect");
     ui.inside("#agent-update-action", ".left-pane");
     ui.text_fits("#agent-update-action");
+}
+
+fn test_personal_desktop(ui: &Ui) {
+    let button = "#agent-desktop-open";
+    let failure = "$(#msgbox).text.indexOf('Не удалось открыть личный RDP.') >= 0";
+    assert!(!ui.enabled(button));
+    ui.check("fixtureDesktopCalls = []; fixtureDesktopAvailable = true; fixtureDesktopRegistered = true; app.update(); true");
+    ui.until("!!$(#agent-desktop-open)");
+    ui.inside(button, ".card-connect");
+    ui.text_fits(button);
+    ui.check("$(#remote_id).value = '123 456 789'; true");
+    ui.click(button);
+    ui.check("fixtureDesktopCalls.length == 1 && fixtureDesktopCalls[0] == '' && fixtureCalls.length == 0 && $(#remote_id).value == '123 456 789'");
+
+    ui.check("$(#remote_id).value = '780 654 321'; true");
+    ui.click("#connect");
+    ui.check("fixtureDesktopCalls[1] == '780654321' && fixtureCalls.length == 0 && fixtureRemote == '123456789'");
+    ui.click("#file-transfer");
+    ui.check("fixtureDesktopCalls.length == 2 && fixtureCalls.join('|') == 'file-transfer:780654321:false'");
+    ui.check("createNewConnect('780 654 321/r', 'connect'); fixtureDesktopCalls.length == 2 && fixtureCalls[1] == 'connect:780654321:true'");
+    ui.check("createNewConnect('780 654 321', 'rdp'); fixtureDesktopCalls.length == 2 && fixtureCalls[2] == 'rdp:780654321:false'");
+    ui.check("createNewConnect('fixture.invalid', 'connect'); fixtureDesktopCalls.length == 2 && fixtureCalls[3] == 'connect:fixture.invalid:false'");
+    ui.check("createNewConnect('123 456 789', 'connect'); fixtureDesktopCalls[2] == '123456789' && fixtureCalls[4] == 'connect:123456789:false'");
+    ui.check("createNewConnect('  ', 'connect'); fixtureDesktopCalls.length == 3 && fixtureCalls.length == 5");
+    ui.check("createNewConnect('101 202 303', 'connect'); fixtureDesktopCalls.length == 3 && fixtureCalls.length == 5");
+    ui.until("$(#msgbox).text.indexOf('You cannot connect to your own computer') >= 0");
+    ui.check("closeMsgbox(); true");
+
+    for (count, status) in ["blocked", "throw", "unknown"].iter().enumerate() {
+        ui.check(&format!("fixtureDesktopStatus = '{status}'; $(#remote_id).value = '780 654 321'; true"));
+        ui.click("#connect");
+        ui.until(failure);
+        ui.check(&format!("fixtureDesktopCalls.length == {} && fixtureCalls.length == 5 && fixtureRemote == '123456789'", count + 4));
+        ui.check("closeMsgbox(); true");
+    }
+
+    ui.check("fixtureDesktopRegistered = false; true");
+    ui.click(button);
+    ui.until(failure);
+    ui.check("fixtureDesktopCalls.length == 7 && fixtureDesktopCalls[6] == '' && fixtureCalls.length == 5");
+    ui.check("closeMsgbox(); fixtureDesktopRegistered = true; fixtureDesktopStatus = 'blocked'; fixtureDesktopAvailable = false; app.update(); true");
+    ui.until("!$(#agent-desktop-open)");
+    ui.check("$(#remote_id).value = '780 654 321'; true");
+    ui.click("#connect");
+    ui.until(failure);
+    ui.check("fixtureDesktopCalls.length == 8 && fixtureCalls.length == 5");
+    ui.check("closeMsgbox(); fixtureDesktopAvailable = true; fixturePublic = false; true");
+    ui.until("!using_public_server && !$(#agent-desktop-open)");
+    ui.click("#connect");
+    ui.check("fixtureDesktopCalls.length == 8 && fixtureCalls[5] == 'connect:780654321:false'");
+    ui.check("fixturePublic = true; true");
+    ui.until("using_public_server && !!$(#agent-desktop-open)");
+
+    ui.check("fixturePortable = false; app.update(); true");
+    ui.until("!$(#agent-desktop-open)");
+    ui.click("#connect");
+    ui.check("fixtureDesktopCalls.length == 8 && fixtureCalls[6] == 'connect:780654321:false'");
+    ui.check("fixturePortable = true; fixtureHandler.agent_desktop_available = undefined; fixtureHandler.agent_desktop_open = undefined; app.update(); true");
+    ui.until("!$(#agent-desktop-open)");
+    ui.click("#connect");
+    ui.check("fixtureDesktopCalls.length == 8 && fixtureCalls[7] == 'connect:780654321:false'");
+    ui.check("fixtureCalls = []; fixtureRemote = '123456789'; app.update(); true");
+    ui.until("agent_login_state == 'idle' && !!$(#public-google) && $(#remote_id).value == '123 456 789'");
 }
 
 fn test_login(ui: &Ui) {
@@ -466,6 +541,7 @@ fn main() {
                 ui.until("agent_login_state == 'private'");
                 test_private_account(&ui);
             } else if !baseline {
+                test_personal_desktop(&ui);
                 test_login(&ui);
             }
             window.dismiss();

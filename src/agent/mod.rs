@@ -4,6 +4,8 @@ mod login_store;
 pub(crate) mod account_requests;
 pub mod public_login;
 pub mod network;
+#[cfg(windows)]
+pub(crate) mod paired_desktop;
 mod mcp;
 mod portable;
 #[cfg(windows)]
